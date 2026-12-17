@@ -5,6 +5,7 @@
 //! modules' functions; what happens meanwhile reaches it through [`Events`].
 
 pub mod admin;
+pub mod azure;
 pub mod backup;
 pub mod connections;
 mod core;

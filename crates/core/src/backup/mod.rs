@@ -237,9 +237,11 @@ pub fn apply(stores: &Stores<'_>, backup: Backup, parts: Parts) -> Result<Import
     Ok(imported)
 }
 
-/// A file database opens without one.
+/// A file database opens without one, and a connection signing in with
+/// Microsoft Entra ID gets a token instead.
 fn needs_password(connection: &Connection) -> bool {
     connection.engine != crate::connections::model::Engine::Sqlite
+        && connection.auth == crate::connections::model::Auth::Password
 }
 
 /// Adds the backup's tags to the ones here: same id updates it, a name already

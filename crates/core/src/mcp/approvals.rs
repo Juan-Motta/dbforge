@@ -17,7 +17,7 @@ use std::time::Duration;
 use serde::Serialize;
 use tokio::sync::oneshot;
 
-use crate::connections::model::{AgentAccess, Connection, Engine};
+use crate::connections::model::{AgentAccess, Auth, Connection, Engine};
 use crate::connections::transport::SshAuth;
 use crate::dump::DumpOptions;
 use crate::events::{Event, Events};
@@ -110,12 +110,13 @@ pub struct SecretFields {
 
 impl SecretFields {
     /// What `connection` signs in with that DBForge keeps secret: a password
-    /// for every engine but a SQLite file, and the tunnel's password or key
-    /// passphrase when it goes through SSH without the system's agent.
+    /// for every engine but a SQLite file, unless it signs in with Microsoft
+    /// Entra ID, and the tunnel's password or key passphrase when it goes
+    /// through SSH without the system's agent.
     pub fn of(connection: &Connection) -> Self {
         let tunneled = connection.engine.tunnels() && connection.ssh.enabled;
         Self {
-            password: connection.engine != Engine::Sqlite,
+            password: connection.engine != Engine::Sqlite && connection.auth == Auth::Password,
             ssh: (tunneled && connection.ssh.auth != SshAuth::Agent).then_some(connection.ssh.auth),
             password_dropped: false,
             ssh_dropped: false,
@@ -173,8 +174,9 @@ impl ConnectionChange {
             Self::Update { before, after, .. } => {
                 let elsewhere = ConnectionField::DESTINATION.iter().any(|field| field.differs(before, after));
                 let switched = before.ssh.auth != after.ssh.auth && before.ssh.auth != SshAuth::Agent;
+                // A connection that starts or stops signing in with a token has no saved password to keep.
                 SecretFields {
-                    password_dropped: elsewhere,
+                    password_dropped: elsewhere || before.auth != after.auth,
                     ssh_dropped: elsewhere || switched,
                     ..SecretFields::of(after)
                 }
@@ -194,6 +196,7 @@ pub enum ConnectionField {
     Port,
     Database,
     Username,
+    Auth,
     Srv,
     SslMode,
     CaFile,
@@ -208,13 +211,14 @@ pub enum ConnectionField {
 }
 
 impl ConnectionField {
-    pub const ALL: [ConnectionField; 17] = [
+    pub const ALL: [ConnectionField; 18] = [
         Self::Name,
         Self::Engine,
         Self::Host,
         Self::Port,
         Self::Database,
         Self::Username,
+        Self::Auth,
         Self::Srv,
         Self::SslMode,
         Self::CaFile,
@@ -242,6 +246,7 @@ impl ConnectionField {
             Self::Port => before.port != after.port,
             Self::Database => before.database != after.database,
             Self::Username => before.username != after.username,
+            Self::Auth => before.auth != after.auth,
             Self::Srv => before.srv != after.srv,
             Self::SslMode => before.ssl.mode != after.ssl.mode,
             Self::CaFile => before.ssl.ca_file != after.ssl.ca_file,

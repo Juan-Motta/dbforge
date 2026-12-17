@@ -57,7 +57,7 @@
 | **Cosmos DB** | Containers as rows or as JSON items, and a SQL console per container |
 | **Redis** | A key browser by pattern and type, each type's editor, and a redis-cli console |
 
-Reach servers through an **SSH tunnel** — with a password, a private key or your SSH agent — and choose how **SSL** is used: from off to verifying the server's certificate and name, with your own CA and client certificates. Passwords stay in the system's credential store (the macOS Keychain, Windows Credential Manager or the Secret Service on Linux), or in an encrypted file if you choose. Tag a connection as **PROD** and DBForge asks before anything changes it.
+Reach servers through an **SSH tunnel** — with a password, a private key or your SSH agent — and choose how **SSL** is used: from off to verifying the server's certificate and name, with your own CA and client certificates. Passwords stay in the system's credential store (the macOS Keychain, Windows Credential Manager or the Secret Service on Linux), or in an encrypted file if you choose. Azure Database for PostgreSQL servers can sign in with **Microsoft Entra ID**: DBForge gets an access token from the Azure CLI (run `az login` first) each time it connects, and keeps no password. Tag a connection as **PROD** and DBForge asks before anything changes it.
 
 ## Updates
 

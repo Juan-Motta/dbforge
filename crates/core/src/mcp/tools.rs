@@ -156,6 +156,8 @@ pub struct ConnectionView {
     pub access: String,
     /// Changes wait for the user to approve them in the app.
     pub asks_before_changes: bool,
+    /// How it signs in: `password`, or `azureCli` (a Microsoft Entra ID token from the Azure CLI).
+    pub auth: String,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -332,6 +334,7 @@ impl Tools {
                     }
                     .into(),
                     asks_before_changes: tag.is_some_and(|tag| tag.confirm),
+                    auth: super::connections::auth_name(connection.auth).into(),
                     id: connection.id,
                     name: connection.name,
                 }
@@ -478,7 +481,7 @@ impl Tools {
     }
 
     #[tool(
-        description = "Creates a connection in DBForge, or with id changes one you may use, keeping what you leave out. You never send a password or other secret: the user types them in DBForge when approving (on a change, typing none keeps the saved ones). You can't set what agents may do with a connection nor its tag: the user chooses a new connection's access when approving. The user approves every create and change in DBForge first; a declined one changes nothing. A connection with a console's transaction open can't be changed."
+        description = "Creates a connection in DBForge, or with id changes one you may use, keeping what you leave out. You never send a password or other secret: the user types them in DBForge when approving (on a change, typing none keeps the saved ones). A PostgreSQL connection with auth azureCli signs in with a Microsoft Entra ID token from the Azure CLI on the user's computer, and no password is asked for. You can't set what agents may do with a connection nor its tag: the user chooses a new connection's access when approving. The user approves every create and change in DBForge first; a declined one changes nothing. A connection with a console's transaction open can't be changed."
     )]
     async fn save_connection(
         &self,

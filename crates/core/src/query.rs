@@ -703,6 +703,7 @@ mod tests {
                 port: 0,
                 database: path.to_string_lossy().into_owned(),
                 username: String::new(),
+                auth: Default::default(),
                 ssl: Ssl { mode: SslMode::Disable, ..Default::default() },
                 ssh: Default::default(),
                 srv: false,

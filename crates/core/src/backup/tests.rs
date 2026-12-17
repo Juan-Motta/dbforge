@@ -39,6 +39,7 @@ fn connection(id: &str, name: &str, tag: Option<&str>) -> Connection {
         port: 5432,
         database: "shop".into(),
         username: "app".into(),
+        auth: Default::default(),
         ssl: crate::connections::transport::Ssl {
             mode: crate::connections::transport::SslMode::Disable,
             ..Default::default()
@@ -143,6 +144,21 @@ fn merges_into_an_existing_installation_without_deleting() {
     assert_eq!(target.connections.get("a").unwrap().environment.as_deref(), Some("my-qa"));
     assert_eq!(target.tags.list().iter().filter(|tag| tag.name.eq_ignore_ascii_case("qa")).count(), 1);
     assert_eq!(target.mcp.get(), McpSettings::default(), "parts left unticked stay as they were");
+}
+
+#[test]
+fn a_connection_signing_in_with_entra_id_moves_without_a_password() {
+    let (from, to) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let source = Install::at(from.path());
+    let entra = Connection { auth: crate::connections::model::Auth::AzureCli, ..connection("e", "Vivi", None) };
+    source.connections.upsert(entra.clone()).unwrap();
+    let backup = collect(&source.stores(), BTreeMap::new(), true, 7, "0.1.0").unwrap();
+    let backup = read(&serde_json::to_string(&backup).unwrap()).unwrap();
+
+    let target = Install::at(to.path());
+    let imported = apply(&target.stores(), backup, ALL).unwrap();
+    assert!(imported.without_password.is_empty(), "a token signs in: {:?}", imported.without_password);
+    assert_eq!(target.connections.get("e").unwrap(), entra, "it still signs in with Microsoft Entra ID");
 }
 
 #[test]

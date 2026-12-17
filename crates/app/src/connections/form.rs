@@ -3,7 +3,7 @@
 //! can be tested or saved, and the input sent to the core. Passwords are only
 //! what the user typed: empty keeps the saved one, which is never read back.
 
-use dbforge_core::connections::model::{AgentAccess, Connection, ConnectionInput, Engine};
+use dbforge_core::connections::model::{AgentAccess, Auth, Connection, ConnectionInput, Engine};
 use dbforge_core::connections::transport::{SshAuth, SshTunnel, Ssl, SslMode};
 use url::Url;
 
@@ -21,6 +21,8 @@ pub struct ConnectionForm {
     pub port: String,
     pub database: String,
     pub username: String,
+    /// How it signs in. Kept when switching engine, but only PostgreSQL's is sent.
+    pub auth: Auth,
     /// Typed here only; empty keeps the saved one.
     pub password: String,
     /// How SSL/TLS is used. For an account engine the URI's scheme decides
@@ -91,6 +93,7 @@ pub fn empty_form() -> ConnectionForm {
         port: default_port(Engine::Postgres).to_string(),
         database: String::new(),
         username: String::new(),
+        auth: Auth::Password,
         password: String::new(),
         ssl: ssl_with(default_ssl_mode(Engine::Postgres)),
         ssh: SshForm::default(),
@@ -111,6 +114,7 @@ pub fn form_from_connection(connection: &Connection, extra_hosts: fn(&str) -> St
         port: connection.port.to_string(),
         database: connection.database.clone(),
         username: connection.username.clone(),
+        auth: connection.auth,
         password: String::new(),
         ssl: connection.ssl.clone(),
         ssh: SshForm::from(&connection.ssh),
@@ -248,6 +252,21 @@ pub fn can_test(form: &ConnectionForm) -> bool {
     uses_srv(form) || is_valid_port(&form.port)
 }
 
+/// Whether the engine offers a choice of how to sign in: PostgreSQL, with Microsoft Entra ID.
+pub fn chooses_auth(engine: Engine) -> bool {
+    engine == Engine::Postgres
+}
+
+/// How the connection signs in: as chosen where the engine offers a choice, else with a password.
+pub fn auth_of(form: &ConnectionForm) -> Auth {
+    if chooses_auth(form.engine) { form.auth } else { Auth::Password }
+}
+
+/// The password is an access token fetched when connecting: none is typed.
+pub fn signs_in_with_token(form: &ConnectionForm) -> bool {
+    auth_of(form) == Auth::AzureCli
+}
+
 pub fn uses_srv(form: &ConnectionForm) -> bool {
     form.engine == Engine::Mongodb && form.srv
 }
@@ -276,6 +295,7 @@ pub fn to_input(form: &ConnectionForm, id: Option<&str>) -> ConnectionInput {
         port: 0,
         database: form.database.clone(),
         username: form.username.clone(),
+        auth: auth_of(form),
         password: None,
         ssl: ssl_with(SslMode::Disable),
         ssh: SshTunnel::default(),
@@ -354,6 +374,7 @@ pub fn preview_connection(form: &ConnectionForm) -> Connection {
         port: input.port,
         database: input.database,
         username: input.username,
+        auth: input.auth,
         ssl: input.ssl,
         ssh: input.ssh,
         srv: input.srv,
@@ -578,6 +599,7 @@ mod tests {
             port: 5433,
             database: "shop".into(),
             username: "app".into(),
+            auth: Default::default(),
             ssl: Ssl {
                 mode: SslMode::VerifyCa,
                 ca_file: "/ca.pem".into(),
@@ -614,6 +636,23 @@ mod tests {
         assert_eq!(input.ssl, connection.ssl);
         assert_eq!(input.ssh, connection.ssh);
         assert_eq!(input.agent_access, AgentAccess::Read);
+    }
+
+    #[test]
+    fn postgresql_can_sign_in_with_entra_id_and_other_engines_with_a_password() {
+        assert_eq!(to_input(&empty_form(), None).auth, Auth::Password, "as every connection did");
+        let entra = ConnectionForm { auth: Auth::AzureCli, ..named(Engine::Postgres) };
+        assert!(signs_in_with_token(&entra));
+        assert_eq!(to_input(&entra, None).auth, Auth::AzureCli);
+        let mysql = with_engine(entra, Engine::Mysql);
+        assert!(!signs_in_with_token(&mysql));
+        assert_eq!(to_input(&mysql, None).auth, Auth::Password, "only PostgreSQL offers the choice");
+        assert_eq!(to_input(&with_engine(mysql, Engine::Postgres), None).auth, Auth::AzureCli, "kept for coming back");
+
+        let saved = Connection { auth: Auth::AzureCli, ..saved() };
+        let form = form_from_connection(&saved, hosts);
+        assert_eq!(form.auth, Auth::AzureCli);
+        assert_eq!(preview_connection(&form).auth, Auth::AzureCli);
     }
 
     #[test]

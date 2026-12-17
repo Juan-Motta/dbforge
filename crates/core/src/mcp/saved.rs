@@ -510,6 +510,7 @@ pub(super) mod tests {
                 port: 5432,
                 database: database.to_string_lossy().into_owned(),
                 username: String::new(),
+                auth: Default::default(),
                 ssl: Ssl { mode: SslMode::Disable, ..Default::default() },
                 ssh: Default::default(),
                 srv: false,

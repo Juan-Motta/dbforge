@@ -85,6 +85,15 @@ pub(super) const MESSAGES: Messages = Messages {
         redis_user_info: "Usuario ACL de Redis 6+. Déjalo vacío si el servidor solo tiene contraseña.",
         password: "Contraseña",
         password_info: "Se guarda donde indica Configuración → Contraseñas; nunca se vuelve a mostrar.",
+        authentication: "Autenticación",
+        authentication_info: "Cómo inicia sesión DBForge. Microsoft Entra ID es para Azure Database for \
+                              PostgreSQL: inicia sesión con un token de acceso de la CLI de Azure y no guarda \
+                              contraseña.",
+        auth_password: "Contraseña",
+        auth_azure_cli: "Microsoft Entra ID (CLI de Azure)",
+        entra_user_info: "El usuario (nombre@empresa.com) o grupo de Microsoft Entra que conoce el servidor.",
+        token_placeholder: "Desde la CLI de Azure",
+        token_note: "Inicia sesión con un token de la CLI de Azure: ejecuta az login antes.",
         key: "Clave",
         key_info: "La clave principal o secundaria de la cuenta, de la página Claves del portal de Azure.",
         key_placeholder: "Clave principal o secundaria",

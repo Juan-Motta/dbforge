@@ -466,6 +466,7 @@ pub(crate) mod tests {
             port: 53306,
             database: "shop".into(),
             username: "root".into(),
+            auth: Default::default(),
             ssl: crate::connections::transport::Ssl {
                 mode: crate::connections::transport::SslMode::Prefer,
                 ..Default::default()

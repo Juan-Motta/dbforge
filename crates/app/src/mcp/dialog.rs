@@ -16,7 +16,7 @@
 //! waiting tool only; the agent never sees it. Enter and Space press a button
 //! only while one has the keyboard, so typing a secret never answers.
 
-use dbforge_core::connections::model::{AgentAccess, Connection, Engine};
+use dbforge_core::connections::model::{AgentAccess, Auth, Connection, Engine};
 use dbforge_core::connections::transport::{SshAuth, SslMode};
 use dbforge_core::dump::{Content, DumpOptions, SqliteFormat};
 use dbforge_core::mcp::{
@@ -482,6 +482,9 @@ fn listed_fields(connection: &Connection) -> Vec<ConnectionField> {
     if !connection.username.is_empty() {
         fields.push(F::Username);
     }
+    if connection.auth != Auth::Password {
+        fields.push(F::Auth);
+    }
     if connection.srv {
         fields.push(F::Srv);
     }
@@ -531,6 +534,7 @@ fn connection_selector(field: ConnectionField) -> &'static str {
         F::Port => "approval-conn-port",
         F::Database => "approval-conn-database",
         F::Username => "approval-conn-username",
+        F::Auth => "approval-conn-auth",
         F::Srv => "approval-conn-srv",
         F::SslMode => "approval-conn-ssl-mode",
         F::CaFile => "approval-conn-ca-file",
@@ -556,6 +560,7 @@ fn connection_label(field: ConnectionField, connection: &Connection, m: &Message
         F::Database if connection.engine == Engine::Sqlite => c.database_file,
         F::Database => c.database,
         F::Username => c.user,
+        F::Auth => c.authentication,
         F::Srv => c.srv,
         F::SslMode => c.ssl_mode,
         F::CaFile => c.ca_file,
@@ -584,6 +589,11 @@ fn connection_value(field: ConnectionField, connection: &Connection, m: &Message
         F::Port => connection.port.to_string(),
         F::Database => text(&connection.database),
         F::Username => text(&connection.username),
+        F::Auth => match connection.auth {
+            Auth::Password => c.auth_password,
+            Auth::AzureCli => c.auth_azure_cli,
+        }
+        .to_owned(),
         F::Srv => yes_no(connection.srv),
         F::SslMode => match ssl.mode {
             SslMode::Disable => c.ssl_disable,
@@ -1142,6 +1152,7 @@ mod tests {
             port: 5432,
             database: "shop".into(),
             username: "app".into(),
+            auth: Default::default(),
             ssl: dbforge_core::connections::transport::Ssl { mode: SslMode::Require, ..Default::default() },
             ssh: dbforge_core::connections::transport::SshTunnel {
                 enabled: true,

@@ -57,6 +57,18 @@ pub enum AgentAccess {
     Write,
 }
 
+/// How a connection signs in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Auth {
+    /// With its password, kept where the user chose; every connection saved before there was a choice.
+    #[default]
+    Password,
+    /// PostgreSQL only: with a Microsoft Entra ID access token the Azure CLI gives, as
+    /// the password. The connection keeps no password (see `azure`).
+    AzureCli,
+}
+
 /// A saved connection. Its password, and its SSH password or passphrase, are
 /// never part of it: they are kept where the user chose (see `credentials`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -72,6 +84,8 @@ pub struct Connection {
     pub port: u16,
     pub database: String,
     pub username: String,
+    /// How it signs in; a password for connections saved before there was a choice.
+    pub auth: Auth,
     /// How SSL/TLS is used and verified.
     pub ssl: Ssl,
     /// The SSH tunnel the server is reached through, when enabled.
@@ -105,6 +119,8 @@ struct StoredConnection {
     database: String,
     username: String,
     #[serde(default)]
+    auth: Auth,
+    #[serde(default)]
     ssl: Option<Ssl>,
     #[serde(default)]
     ssh: SshTunnel,
@@ -133,6 +149,7 @@ impl From<StoredConnection> for Connection {
             port: stored.port,
             database: stored.database,
             username: stored.username,
+            auth: stored.auth,
             ssl,
             ssh: stored.ssh,
             srv: stored.srv,
@@ -156,6 +173,9 @@ pub struct ConnectionInput {
     pub username: String,
     /// `None` keeps the stored password; `Some("")` clears it.
     pub password: Option<String>,
+    /// A password unless given.
+    #[serde(default)]
+    pub auth: Auth,
     #[serde(default)]
     pub ssl: Ssl,
     #[serde(default)]
@@ -194,6 +214,14 @@ impl ConnectionInput {
         if self.engine == Engine::Sqlite && self.database.trim().is_empty() {
             return Err(AppError::Invalid("Choose the SQLite database file".into()));
         }
+        if self.auth == Auth::AzureCli && self.engine != Engine::Postgres {
+            return Err(AppError::Invalid(format!(
+                "{} can't sign in with Microsoft Entra ID: only PostgreSQL connections can",
+                self.engine.label()
+            )));
+        }
+        // Signing in with a token, the connection keeps no password: a saved one goes.
+        let password = if self.auth == Auth::AzureCli { Some(String::new()) } else { self.password };
         let srv = self.engine == Engine::Mongodb && self.srv;
         let host = self.host.trim().to_string();
         let ssh = tunnel(self.engine, &host, srv, self.ssh)?;
@@ -207,12 +235,13 @@ impl ConnectionInput {
             port: self.port,
             database: self.database.trim().to_string(),
             username: self.username.trim().to_string(),
+            auth: self.auth,
             ssl,
             ssh,
             srv,
             agent_access: self.agent_access,
         };
-        Ok(ConnectionParts { connection, password: self.password, ssh_secret: self.ssh_secret })
+        Ok(ConnectionParts { connection, password, ssh_secret: self.ssh_secret })
     }
 }
 
@@ -286,6 +315,7 @@ mod tests {
             database: "shop".into(),
             username: "app".into(),
             password: Some("secret".into()),
+            auth: Auth::Password,
             ssl: Ssl::default(),
             ssh: SshTunnel::default(),
             ssh_secret: None,
@@ -476,6 +506,40 @@ mod tests {
     fn empty_name_is_rejected() {
         let error = input("  ", None).into_parts().unwrap_err();
         assert_eq!(error.to_string(), "Name is required");
+    }
+
+    #[test]
+    fn connections_saved_before_entra_id_sign_in_use_their_password() {
+        assert_eq!(load("postgres", "").auth, Auth::Password);
+        let parts = input("c", None).into_parts().unwrap();
+        assert_eq!((parts.connection.auth, parts.password.as_deref()), (Auth::Password, Some("secret")));
+    }
+
+    #[test]
+    fn entra_id_sign_in_is_saved_and_loads_back() {
+        let parts = ConnectionInput { auth: Auth::AzureCli, ..input("c", None) }.into_parts().unwrap();
+        assert_eq!(parts.connection.auth, Auth::AzureCli);
+        let json = serde_json::to_value(&parts.connection).unwrap();
+        assert_eq!(json["auth"], "azureCli");
+        assert_eq!(serde_json::from_value::<Connection>(json).unwrap(), parts.connection);
+        assert_eq!(load("postgres", r#","auth":"password""#).auth, Auth::Password);
+    }
+
+    #[test]
+    fn a_connection_signing_in_with_entra_id_keeps_no_password() {
+        let parts = ConnectionInput { auth: Auth::AzureCli, ..input("c", None) }.into_parts().unwrap();
+        assert_eq!(parts.password.as_deref(), Some(""), "the saved one is cleared");
+        let untouched = ConnectionInput { auth: Auth::AzureCli, password: None, ..input("c", None) };
+        assert_eq!(untouched.into_parts().unwrap().password.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn only_postgresql_signs_in_with_entra_id() {
+        let mysql = ConnectionInput { engine: Engine::Mysql, auth: Auth::AzureCli, ..input("c", None) };
+        assert_eq!(
+            mysql.into_parts().unwrap_err().to_string(),
+            "MySQL can't sign in with Microsoft Entra ID: only PostgreSQL connections can"
+        );
     }
 
     #[test]

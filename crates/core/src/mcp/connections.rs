@@ -18,7 +18,7 @@ use serde_json::Value;
 
 use super::approvals::{ApprovalRequest, ApprovalSecrets, ApprovalSubject, ConnectionChange, SecretFields};
 use super::tools::Tools;
-use crate::connections::model::{AgentAccess, Connection, ConnectionInput, ConnectionParts, Engine};
+use crate::connections::model::{AgentAccess, Auth, Connection, ConnectionInput, ConnectionParts, Engine};
 use crate::connections::transport::{SshAuth, SshTunnel, Ssl, SslMode};
 use crate::events::Event;
 use crate::query::open_transactions;
@@ -51,6 +51,9 @@ pub struct ConnectionDetails {
     /// The database it opens; for SQLite, the database file's path.
     pub database: String,
     pub username: String,
+    /// How it signs in: `password`, or `azureCli` (PostgreSQL: a Microsoft
+    /// Entra ID token from the Azure CLI, with no password kept).
+    pub auth: String,
     pub ssl: SslView,
     pub ssh: SshView,
     /// MongoDB: `host` names a DNS seed list (`mongodb+srv://`).
@@ -135,6 +138,27 @@ impl From<SslModeInput> for SslMode {
     }
 }
 
+/// How a connection signs in.
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum AuthInput {
+    /// The database account's password, which the user types when approving.
+    Password,
+    /// PostgreSQL only: a Microsoft Entra ID access token from the Azure CLI
+    /// on the user's computer (`az login`); `username` is the Entra user or
+    /// group name. No password is kept nor asked for.
+    AzureCli,
+}
+
+impl From<AuthInput> for Auth {
+    fn from(auth: AuthInput) -> Self {
+        match auth {
+            AuthInput::Password => Auth::Password,
+            AuthInput::AzureCli => Auth::AzureCli,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum SshAuthInput {
@@ -197,6 +221,8 @@ pub struct SaveConnectionRequest {
     /// The database to open; for SQLite, the database file's path, needed.
     pub database: Option<String>,
     pub username: Option<String>,
+    /// How it signs in; a password for a new connection unless given.
+    pub auth: Option<AuthInput>,
     pub ssl: Option<SslInput>,
     pub ssh: Option<SshInput>,
     /// MongoDB: `host` names a DNS seed list.
@@ -295,6 +321,14 @@ fn ssl_mode_name(mode: SslMode) -> &'static str {
     }
 }
 
+/// `auth` as agents read and give it.
+pub(super) fn auth_name(auth: Auth) -> &'static str {
+    match auth {
+        Auth::Password => "password",
+        Auth::AzureCli => "azureCli",
+    }
+}
+
 fn ssh_auth_name(auth: SshAuth) -> &'static str {
     match auth {
         SshAuth::Password => "password",
@@ -305,7 +339,8 @@ fn ssh_auth_name(auth: SshAuth) -> &'static str {
 
 /// `connection`'s settings, without anything secret.
 fn details(connection: Connection, tag: Option<String>) -> ConnectionDetails {
-    let Connection { id, name, engine, host, port, database, username, ssl, ssh, srv, agent_access, .. } = connection;
+    let Connection { id, name, engine, host, port, database, username, auth, ssl, ssh, srv, agent_access, .. } =
+        connection;
     ConnectionDetails {
         id,
         name,
@@ -315,6 +350,7 @@ fn details(connection: Connection, tag: Option<String>) -> ConnectionDetails {
         port,
         database,
         username,
+        auth: auth_name(auth).into(),
         ssl: SslView {
             mode: ssl_mode_name(ssl.mode).into(),
             ca_file: ssl.ca_file,
@@ -484,6 +520,7 @@ impl Tools {
             port: request.port.unwrap_or(engine.default_port()),
             database: request.database.unwrap_or_default(),
             username: request.username.unwrap_or_default(),
+            auth: request.auth.map_or(Auth::Password, Into::into),
             password: None,
             ssl: merge_ssl(default_ssl(engine), request.ssl),
             ssh: merge_ssh(SshTunnel::default(), request.ssh),
@@ -527,6 +564,7 @@ impl Tools {
             port: request.port.unwrap_or(port),
             database: request.database.unwrap_or_else(|| before.database.clone()),
             username: request.username.unwrap_or_else(|| before.username.clone()),
+            auth: request.auth.map_or(before.auth, Into::into),
             password: None,
             ssl: merge_ssl(before.ssl.clone(), request.ssl),
             ssh: merge_ssh(before.ssh.clone(), request.ssh),
@@ -628,6 +666,7 @@ mod tests {
             port: 5432,
             database: "shop".into(),
             username: "app".into(),
+            auth: Default::default(),
             ssl: Ssl { mode: SslMode::Require, ca_file: "/certs/ca.pem".into(), ..Ssl::default() },
             ssh: SshTunnel {
                 enabled: true,
@@ -685,6 +724,7 @@ mod tests {
         assert_eq!((shown.ssl.mode.as_str(), shown.ssl.ca_file.as_str()), ("require", "/certs/ca.pem"));
         assert_eq!((shown.ssh.auth.as_str(), shown.ssh.key_file.as_str()), ("key", "/keys/id_ed25519"));
         assert_eq!(shown.access, "read");
+        assert_eq!(shown.auth, "password");
     }
 
     #[tokio::test]
@@ -887,6 +927,73 @@ mod tests {
         let store = s.core().connections();
         assert_eq!(store.ssh_secret("shop").unwrap(), None);
         assert_eq!(store.password("shop").unwrap().as_deref(), Some("pg-s3cret"));
+    }
+
+    #[tokio::test]
+    async fn a_connection_signing_in_with_entra_id_asks_no_password() {
+        let mut s = setup();
+        let tools = s.tools();
+        let entra = SaveConnectionRequest { auth: Some(AuthInput::AzureCli), ..create("Vivi") };
+        let (created, asked) = answering(
+            &mut s,
+            |_| (true, Some(typed("typed-anyway", "", Some(AgentAccess::Read)))),
+            tools.save_conn(None, entra),
+        )
+        .await;
+        let created = created.unwrap();
+        assert_eq!(created.auth, "azureCli");
+        let ApprovalSubject::Connection(change) = &asked[0].subject else { panic!() };
+        assert_eq!(change.secrets(), SecretFields::default(), "nothing to type");
+        let store = s.core().connections();
+        assert_eq!(store.get(&created.id).unwrap().auth, Auth::AzureCli);
+        assert_eq!(store.password(&created.id).unwrap(), None, "what came anyway isn't kept");
+        let listed = tools.details_of(ConnectionDetailsRequest { connection_id: created.id }).unwrap();
+        assert_eq!(listed.auth, "azureCli");
+    }
+
+    #[tokio::test]
+    async fn switching_to_entra_id_forgets_the_saved_password_and_back_asks_for_one() {
+        let mut s = setup();
+        with_secrets(&s, "shop", AgentAccess::Read);
+        let tools = s.tools();
+        let auth = |auth: AuthInput| SaveConnectionRequest { auth: Some(auth), ..request(Some("shop")) };
+        let (saved, asked) =
+            answering(&mut s, |_| (true, None), tools.save_conn(None, auth(AuthInput::AzureCli))).await;
+        assert_eq!(saved.unwrap().auth, "azureCli");
+        let ApprovalSubject::Connection(change) = &asked[0].subject else { panic!() };
+        assert_eq!(change.changed_fields(), [crate::mcp::ConnectionField::Auth]);
+        assert!(!change.secrets().password && !change.secrets().password_required());
+        let store = s.core().connections();
+        assert_eq!(store.password("shop").unwrap(), None, "a token signs in: the password goes");
+        assert_eq!(store.ssh_secret("shop").unwrap().as_deref(), Some("key-passphrase"), "the tunnel's stays");
+
+        let (refused, asked) =
+            answering(&mut s, |_| (true, None), tools.save_conn(None, auth(AuthInput::Password))).await;
+        assert_eq!(refused.unwrap_err(), retype("shop"));
+        let ApprovalSubject::Connection(change) = &asked[0].subject else { panic!() };
+        assert!(change.secrets().password_required(), "no saved password to keep");
+        let (saved, _) = answering(
+            &mut s,
+            |_| (true, Some(typed("pw", "", None))),
+            tools.save_conn(None, auth(AuthInput::Password)),
+        )
+        .await;
+        assert_eq!(saved.unwrap().auth, "password");
+        assert_eq!(s.core().connections().password("shop").unwrap().as_deref(), Some("pw"));
+    }
+
+    #[tokio::test]
+    async fn entra_id_sign_in_is_refused_for_other_engines() {
+        let mut s = setup();
+        let tools = s.tools();
+        let mysql = SaveConnectionRequest {
+            engine: Some(EngineInput::Mysql),
+            auth: Some(AuthInput::AzureCli),
+            ..create("Shop")
+        };
+        let (refused, asked) = answering(&mut s, |_| (true, None), tools.save_conn(None, mysql)).await;
+        assert!(refused.unwrap_err().contains("only PostgreSQL"));
+        assert!(asked.is_empty());
     }
 
     #[tokio::test]

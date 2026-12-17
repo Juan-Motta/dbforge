@@ -23,7 +23,7 @@ mod records;
 mod secret_file;
 mod sqlite;
 mod tool_paths;
-mod tools;
+pub(crate) mod tools;
 
 pub use exports::{
     ExportFile, ExportFiles, ExportFolder, default_export_folder, export_extension, export_file_name, list_exports,

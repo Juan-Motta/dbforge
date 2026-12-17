@@ -14,7 +14,9 @@ use gpui::{
 
 use super::dialog::ConnectionDialog;
 use super::engine::{default_port, is_account, is_file};
-use super::form::{TextField, can_test, is_valid_port, preview_connection, uses_srv};
+use super::form::{
+    TextField, can_test, chooses_auth, is_valid_port, preview_connection, signs_in_with_token, uses_srv,
+};
 use super::url::connection_url;
 use crate::i18n::ConnectionMessages;
 use crate::theme::{ActiveTheme, MONO, Theme};
@@ -57,7 +59,10 @@ fn host_info(engine: Engine, m: &ConnectionMessages) -> String {
     }
 }
 
-fn user_info(engine: Engine, m: &ConnectionMessages) -> &'static str {
+fn user_info(engine: Engine, token: bool, m: &ConnectionMessages) -> &'static str {
+    if token {
+        return m.entra_user_info;
+    }
     match engine {
         Engine::Sqlserver => m.sql_server_user_info,
         Engine::Redis => m.redis_user_info,
@@ -65,8 +70,12 @@ fn user_info(engine: Engine, m: &ConnectionMessages) -> &'static str {
     }
 }
 
-/// Where the password (or account key) will be kept; a blank line while that loads.
-fn storage_note(storage: Option<Storage>, account: bool, m: &ConnectionMessages) -> &'static str {
+/// Where the password (or account key) will be kept, a blank line while that
+/// loads; or, signing in with a token, where the token comes from.
+fn storage_note(storage: Option<Storage>, account: bool, token: bool, m: &ConnectionMessages) -> &'static str {
+    if token {
+        return m.token_note;
+    }
     match (storage, account) {
         (None, _) => "\u{a0}",
         (Some(Storage::File), true) => m.keys_stored_file,
@@ -178,6 +187,14 @@ impl ConnectionDialog {
                 None,
             )));
         }
+        let token = signs_in_with_token(form);
+        if chooses_auth(form.engine) {
+            panel = panel.child(field(
+                label(theme, "info-auth", m.authentication, Some(m.authentication_info)),
+                self.auth.clone(),
+                None,
+            ));
+        }
         let password = self.text_field(
             TextField::Password,
             if account { m.key } else { m.password },
@@ -191,15 +208,16 @@ impl ConnectionDialog {
         } else {
             // Redis 6+ has ACL users; without ACLs the password alone is enough.
             let user_label = if form.engine == Engine::Redis { m.redis_user } else { m.user };
-            let user =
-                self.text_field(TextField::Username, user_label, Some(user_info(form.engine, m)), false, window, cx);
+            let info = user_info(form.engine, token, m);
+            let user = self.text_field(TextField::Username, user_label, Some(info), false, window, cx);
             panel.child(pair(user, password))
         };
-        // The line is kept while the storage loads, so the form never moves.
+        // The line is kept while the storage loads, and says where a token comes from, so the form never moves.
         panel =
             panel.child(div().mt(px(-6.)).h(px(16.)).text_size(px(12.)).text_color(theme.text3).child(storage_note(
                 self.storage,
                 account,
+                token,
                 m,
             )));
         if form.engine == Engine::Mongodb || account {

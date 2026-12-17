@@ -225,6 +225,7 @@ mod tests {
             port: 0,
             database: "/nowhere.db".into(),
             username: String::new(),
+            auth: Default::default(),
             ssl: Default::default(),
             ssh: Default::default(),
             srv: false,

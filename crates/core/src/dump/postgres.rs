@@ -44,7 +44,7 @@ pub(super) async fn dump(
     let session = session_name();
     let mut command = Command::new(&tool.path);
     let route = crate::tunnel::route(connection).await?;
-    connect_with(&mut command, connection, &route, password, database, &session);
+    connect_with(&mut command, connection, &route, password, database, &session).await?;
     command.args(["--format=plain", "--encoding=UTF8", "--verbose", "--no-password", "--file"]).arg(file);
     match options.content {
         Content::All => {}
@@ -95,7 +95,7 @@ pub(super) async fn restore(
     let session = session_name();
     let mut command = Command::new(&tool.path);
     let route = crate::tunnel::route(connection).await?;
-    connect_with(&mut command, connection, &route, password, database, &session);
+    connect_with(&mut command, connection, &route, password, database, &session).await?;
     command
         .args(["--no-psqlrc", "--no-password", "--set", "ON_ERROR_STOP=1", "--single-transaction", "--file"])
         .arg(script.path(path));
@@ -164,15 +164,17 @@ fn session_name() -> String {
 
 /// The connection for libpq, in the environment, to `route` (the server or its
 /// tunnel). Inherited `PG…` settings (a service file, another host) are left
-/// out so they can't redirect it.
-fn connect_with(
+/// out so they can't redirect it. One signing in with Microsoft Entra ID gets
+/// its token as the password.
+async fn connect_with(
     command: &mut Command,
     connection: &Connection,
     route: &Route,
     password: Option<&str>,
     database: &str,
     session: &str,
-) {
+) -> Result<()> {
+    let password = crate::azure::password_for(connection, password).await?;
     for (name, _) in std::env::vars_os() {
         if name.to_string_lossy().starts_with("PG") {
             command.env_remove(name);
@@ -187,7 +189,7 @@ fn connect_with(
     if !connection.username.is_empty() {
         command.env("PGUSER", &connection.username);
     }
-    if let Some(password) = password {
+    if let Some(password) = &password {
         command.env("PGPASSWORD", password);
     }
     let ssl = &connection.ssl;
@@ -201,6 +203,7 @@ fn connect_with(
     if !ssl.cert_file.is_empty() {
         command.env("PGSSLCERT", &ssl.cert_file).env("PGSSLKEY", &ssl.key_file);
     }
+    Ok(())
 }
 
 /// libpq's name for `mode`.

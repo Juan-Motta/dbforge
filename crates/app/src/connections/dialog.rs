@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use dbforge_core::connections::commands;
-use dbforge_core::connections::model::{AgentAccess, Connection, Engine};
+use dbforge_core::connections::model::{AgentAccess, Auth, Connection, Engine};
 use dbforge_core::connections::tags::Tag;
 use dbforge_core::connections::transport::{SshAuth, SslMode};
 use dbforge_core::credentials::Storage;
@@ -22,8 +22,8 @@ use gpui::{
 use super::engine::{ENGINES, is_account, is_relational};
 use super::form::{
     ConnectionForm, Section, Submission, TextField, can_submit, can_test, client_cert_incomplete, empty_form,
-    form_from_connection, sections_of, ssl_modes_of, submission, to_input, tunnel_on, uses_srv, with_changes,
-    with_engine,
+    form_from_connection, sections_of, signs_in_with_token, ssl_modes_of, submission, to_input, tunnel_on, uses_srv,
+    with_changes, with_engine,
 };
 use super::url::parse_connection_url;
 use crate::backend::Backend;
@@ -105,6 +105,8 @@ pub struct ConnectionDialog {
     pub(super) engine: Entity<Select<Engine>>,
     pub(super) tag: Entity<Select<Option<String>>>,
     pub(super) agent: Entity<Select<AgentAccess>>,
+    /// PostgreSQL: with a password or with Microsoft Entra ID.
+    pub(super) auth: Entity<Select<Auth>>,
     pub(super) ssl_mode: Entity<Select<SslMode>>,
     pub(super) ssh_auth: Entity<Select<SshAuth>>,
     tags: Vec<Tag>,
@@ -178,6 +180,11 @@ impl ConnectionDialog {
             let access = *access;
             this.change(|form| form.agent_access = Some(access), window, cx);
         }));
+        let auth = cx.new(|cx| Select::new(Vec::new(), Some(form.auth), cx));
+        subscriptions.push(cx.subscribe_in(&auth, window, |this, _, SelectEvent(auth), window, cx| {
+            let auth = *auth;
+            this.change(|form| form.auth = auth, window, cx);
+        }));
         let ssl_mode = cx.new(|cx| Select::new(Vec::new(), Some(form.ssl.mode), cx));
         subscriptions.push(cx.subscribe_in(&ssl_mode, window, |this, _, SelectEvent(mode), window, cx| {
             let mode = *mode;
@@ -211,6 +218,7 @@ impl ConnectionDialog {
             engine,
             tag,
             agent,
+            auth,
             ssl_mode,
             ssh_auth,
             tags,
@@ -302,12 +310,16 @@ impl ConnectionDialog {
         let srv = uses_srv(form);
         let tunnel = form.ssh.enabled;
         let agent_auth = form.ssh.auth == SshAuth::Agent;
+        let token = signs_in_with_token(form);
         for (&field, input) in &self.texts {
-            let value = field.value(form).to_owned();
+            // A token signs in: what was typed stays in the form, for switching back, but isn't shown.
+            let value =
+                if field == TextField::Password && token { String::new() } else { field.value(form).to_owned() };
             let disabled = match field {
                 TextField::Port => srv,
                 TextField::SshHost | TextField::SshPort | TextField::SshUser => !tunnel,
                 TextField::SshSecret => !tunnel || agent_auth,
+                TextField::Password => token,
                 _ => false,
             };
             let placeholder: SharedString = match field {
@@ -316,6 +328,7 @@ impl ConnectionDialog {
                 TextField::Host if form.engine == Engine::Redis => m.redis_host_hint.into(),
                 TextField::Port if srv => m.port_from_dns.into(),
                 TextField::Username if form.engine == Engine::Redis => "default".into(),
+                TextField::Password if token => m.token_placeholder.into(),
                 TextField::Password if editing => m.unchanged.into(),
                 TextField::Password if is_account(form.engine) => m.key_placeholder.into(),
                 TextField::SshHost => "bastion.example.com".into(),
@@ -392,6 +405,18 @@ impl ConnectionDialog {
             select.set_placeholder(m.agent_choose, cx);
             select.set_value(access, cx);
             select.set_invalid(asked, cx);
+        });
+
+        let auth = form.auth;
+        self.auth.update(cx, |select, cx| {
+            select.set_options(
+                vec![
+                    SelectOption::new(Auth::Password, m.auth_password),
+                    SelectOption::new(Auth::AzureCli, m.auth_azure_cli),
+                ],
+                cx,
+            );
+            select.set_value(Some(auth), cx);
         });
 
         let tunneled = tunnel_on(form);

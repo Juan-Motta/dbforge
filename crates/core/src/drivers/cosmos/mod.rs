@@ -319,6 +319,7 @@ pub(super) mod tests {
             port: 58081,
             database: String::new(),
             username: String::new(),
+            auth: Default::default(),
             ssl: crate::connections::transport::Ssl {
                 mode: crate::connections::transport::SslMode::Disable,
                 ..Default::default()

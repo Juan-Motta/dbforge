@@ -188,6 +188,16 @@ fn rank(tool: &Tool, flavour: Flavour) -> (bool, (u32, u32)) {
 
 /// Every existing one of `programs` in PATH and `places`, without repeats.
 fn candidates(programs: &[&str], places: &[&str]) -> Vec<PathBuf> {
+    // `pg_dump.exe` on Windows.
+    let files: Vec<String> =
+        programs.iter().map(|program| format!("{program}{}", std::env::consts::EXE_SUFFIX)).collect();
+    files_in_path_and(&files.iter().map(String::as_str).collect::<Vec<_>>(), places)
+}
+
+/// Every existing file named one of `files` in PATH and `places`, without
+/// repeats, in that order. A Mac app opened from the Finder has a minimal PATH,
+/// so programs installed with Homebrew are found through `places`.
+pub(crate) fn files_in_path_and(files: &[&str], places: &[&str]) -> Vec<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut directories: Vec<PathBuf> = std::env::split_paths(&path).collect();
     for place in places {
@@ -196,9 +206,8 @@ fn candidates(programs: &[&str], places: &[&str]) -> Vec<PathBuf> {
     let mut found = Vec::new();
     // A relative entry (`.`, or an empty one) would run whatever sits in the current directory.
     for directory in directories.into_iter().filter(|directory| directory.is_absolute()) {
-        for program in programs {
-            // `pg_dump.exe` on Windows.
-            let tool = directory.join(format!("{program}{}", std::env::consts::EXE_SUFFIX));
+        for file in files {
+            let tool = directory.join(file);
             if tool.is_file() && !found.contains(&tool) {
                 found.push(tool);
             }

@@ -76,6 +76,7 @@ mod tests {
             port: 5432,
             database: "shop".into(),
             username: "app".into(),
+            auth: Default::default(),
             ssl: Ssl { mode: SslMode::Prefer, ..Ssl::default() },
             ssh: SshTunnel::default(),
             srv: false,

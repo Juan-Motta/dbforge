@@ -39,12 +39,14 @@ async fn connect(connection: &Connection, password: Option<&str>, database: Opti
 }
 
 /// [`connect`], with `adjust` applied to the options first, e.g. to set session parameters.
+/// Every connection opens here: one signing in with Microsoft Entra ID gets its token here.
 async fn connect_with(
     connection: &Connection,
     password: Option<&str>,
     database: Option<&str>,
     adjust: impl FnOnce(PgConnectOptions) -> PgConnectOptions,
 ) -> Result<Conn> {
+    let password = crate::azure::password_for(connection, password).await?;
     let route = crate::tunnel::route(connection).await?;
     let mut options = with_ssl(
         PgConnectOptions::new().host(&route.host).port(route.port).username(&connection.username),
@@ -54,7 +56,7 @@ async fn connect_with(
     if !database.is_empty() {
         options = options.database(database);
     }
-    if let Some(password) = password {
+    if let Some(password) = &password {
         options = options.password(password);
     }
     Ok(Logged::new(PgConnection::connect_with(&adjust(options)).await?, Some(database)))
@@ -466,6 +468,7 @@ pub(crate) mod tests {
             port: 55432,
             database: "shop".into(),
             username: "postgres".into(),
+            auth: Default::default(),
             ssl: crate::connections::transport::Ssl {
                 mode: crate::connections::transport::SslMode::Prefer,
                 ..Default::default()

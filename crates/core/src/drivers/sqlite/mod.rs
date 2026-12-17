@@ -352,6 +352,7 @@ mod tests {
             port: 0,
             database: path.to_string_lossy().into_owned(),
             username: String::new(),
+            auth: Default::default(),
             ssl: crate::connections::transport::Ssl {
                 mode: crate::connections::transport::SslMode::Disable,
                 ..Default::default()
