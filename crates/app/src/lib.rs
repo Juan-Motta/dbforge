@@ -20,6 +20,7 @@ pub mod grid;
 pub mod history;
 pub mod i18n;
 pub mod import;
+pub mod installs;
 pub mod keyspace;
 pub mod mcp;
 pub mod menu_bar;

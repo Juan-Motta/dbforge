@@ -49,6 +49,8 @@ pub fn run() -> i32 {
             return 1;
         }
     };
+    // In the background: a failed count never shows and is tried again at the next start.
+    crate::installs::count_first_launch(&dirs);
     let preferences = match PreferenceFile::load(dirs.preferences_file()) {
         Ok(file) => Preferences::new(file),
         Err(error) => {

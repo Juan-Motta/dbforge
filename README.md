@@ -63,6 +63,10 @@ Reach servers through an **SSH tunnel** — with a password, a private key or yo
 
 DBForge tells you as soon as a new version is out (it looks every hour while open) and reminds you once a day after, with the release notes. **Install and Restart** downloads it, verifies its signature and relaunches. You can also check any time with **DBForge › Check for Updates…**, or turn the automatic check off in **Settings › About**.
 
+## Install count
+
+The first time DBForge opens, it sends `{"app":"dbforge","os":"<macos|linux|windows>"}` to `agent.raaw.dev` once, to count installs. Nothing else is sent: no connections, queries, names or identifiers. If it can't reach the server, nothing shows and it tries again the next time DBForge opens.
+
 ## What you can do
 
 ### Query
@@ -209,4 +213,5 @@ These environment variables help while working on the app:
 | `DBFORGE_FILTER`, `DBFORGE_ORDER` | Debug builds: the `WHERE` (or MongoDB filter) and `ORDER BY` (or sort) a `DBFORGE_OPEN=table:…` opens its rows with |
 | `DBFORGE_PICK` | Debug builds: the path file dialogs answer with, instead of asking |
 | `DBFORGE_EXPAND` | Debug builds: connection ids (comma-separated, or `all`) whose whole tree opens at start |
+| `DBFORGE_INSTALLS_ENDPOINT` | Debug builds: the endpoint the first-launch install count is sent to; without it a development build counts nothing |
 | `DBFORGE_UPDATE_ENDPOINT`, `DBFORGE_UPDATE_PUBKEY`, `DBFORGE_UPDATE_INSTALL_PATH` | Debug builds: try the updater against a local manifest (see [docs/RELEASING.md](docs/RELEASING.md)) |
